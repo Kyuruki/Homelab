@@ -3,8 +3,9 @@
 # Some PIA servers present a cert Gluetun rejects (x509 "*.pvt.site"); Gluetun
 # keeps retrying the same server forever, so the download client stays firewalled.
 # A restart picks a new server; gluetun-watch then reattaches the clients.
-# Runs from jelly's crontab every 5 minutes. Alerts via ntfy (NTFY_URL from the
-# crontab line, NTFY_TOKEN from /srv/docker/.env).
+# Runs from jelly's crontab every 5 minutes. Restarts are logged quietly; it only
+# alerts via ntfy (NTFY_URL from the crontab line, NTFY_TOKEN from /srv/docker/.env)
+# when it gives up after MAX_PER_HOUR restarts.
 # ponytail: only checks for a forward since the last start, not later refresh
 # failures; add a staleness check if a forward ever dies mid-session.
 set -uo pipefail
@@ -29,7 +30,11 @@ started=$(docker inspect -f '{{.State.StartedAt}}' "$CONTAINER" 2>/dev/null) || 
 age=$(( $(date +%s) - $(date -d "$started" +%s) ))
 [ "$age" -ge "$MIN_AGE" ] || exit 0
 
-if docker logs --since "$started" "$CONTAINER" 2>&1 | grep -q 'port forwarded is'; then
+# Read the whole log first: `docker logs | grep -q` under pipefail fails whenever grep
+# exits early on a match and docker logs gets SIGPIPE, which looked like "no forward"
+# and restarted healthy Gluetuns (18 restarts on 2026-12-06).
+logs=$(docker logs --since "$started" "$CONTAINER" 2>&1)
+if grep -q 'port forwarded is' <<<"$logs"; then
   rm -f "$STATE/gave-up"
   exit 0
 fi
@@ -48,9 +53,9 @@ if [ "$(wc -l < "$STATE/restarts")" -ge "$MAX_PER_HOUR" ]; then
   exit 0
 fi
 
-reason=$(docker logs --since "$started" "$CONTAINER" 2>&1 | grep -i 'port forwarding' | grep -i error | tail -1 | cut -c1-200)
+reason=$(grep -i 'port forwarding' <<<"$logs" | grep -i error | tail -1 | cut -c1-200)
+# ponytail: routine restarts only go to the log (gluetun-watch already announces each
+# one); you're only paged when it gives up above.
 echo "$(date '+%F %T') no port forward after ${age}s; restarting $CONTAINER. ${reason}"
 echo "$now" >> "$STATE/restarts"
 docker restart "$CONTAINER" >/dev/null
-alert "jelly: restarted Gluetun (no port forward)" \
-      "No forwarded port ${age}s after start, so Gluetun was restarted to pick another server. ${reason:-}"

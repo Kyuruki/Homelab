@@ -309,8 +309,11 @@ behind it has to be safe to expose on its own.
   download client firewalled. Every 5 minutes a cron job checks whether the VPN
   container has forwarded a port since it last started; if not after 5 minutes,
   it restarts the container (which picks a new server; the restart watcher then
-  reattaches the clients) and pushes an alert. Capped at 3 restarts an hour, then
-  one "needs attention" alert. It checks the VPN container's own log rather than
+  reattaches the clients). Routine restarts are only logged; capped at 3 an hour,
+  then one "needs attention" alert. Its first version paged on every restart and
+  misread `docker logs | grep -q` under `pipefail` (grep's early exit SIGPIPEs the
+  writer), so it restarted healthy containers 18 times in a day — now it reads
+  the whole log before matching. It checks the VPN container's own log rather than
   the client's "firewalled" flag, which also shows briefly after every normal
   restart. Script: [`scripts/jelly/gluetun-pf-watchdog.sh`](scripts/jelly/gluetun-pf-watchdog.sh).
 - **Nightly config backups** — a cron job on the media VM tars every app's
