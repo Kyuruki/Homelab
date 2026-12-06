@@ -302,6 +302,15 @@ behind it has to be safe to expose on its own.
   download client whenever the VPN container starts, so the client never sits in
   a dead network namespace (see
   [incident 9](#9-vpn-container-restarted-itself-and-stranded-the-download-client)).
+- **Port-forward watchdog** — some VPN servers present a certificate the VPN
+  container rejects, and it retries that same server forever, leaving the
+  download client firewalled. Every 5 minutes a cron job checks whether the VPN
+  container has forwarded a port since it last started; if not after 5 minutes,
+  it restarts the container (which picks a new server; the restart watcher then
+  reattaches the clients) and pushes an alert. Capped at 3 restarts an hour, then
+  one "needs attention" alert. It checks the VPN container's own log rather than
+  the client's "firewalled" flag, which also shows briefly after every normal
+  restart. Script: [`scripts/jelly/gluetun-pf-watchdog.sh`](scripts/jelly/gluetun-pf-watchdog.sh).
 - **Nightly config backups** — a cron job on the media VM tars every app's
   databases and settings (plus the Compose files and `.env`) to a separate SMB
   share at 4 am, skipping anything the apps rebuild on their own (artwork,
@@ -789,6 +798,9 @@ lightweight here; anything substantial enough gets folded into
   tracker-updater container that also shares the VPN's network namespace had
   been dead for 11 days after a VPN restart; it's now reattached by the same
   restart watcher as the download client.
+- **Port-forward watchdog** after a reboot landed the VPN on a server whose
+  port-forward certificate it rejects — see
+  [Observability & Maintenance](#observability--maintenance).
 
 ### Open items
 
@@ -796,10 +808,6 @@ lightweight here; anything substantial enough gets folded into
   surprise breakage but let images drift weeks behind; needs a regular update
   pass rather than waiting for something to break.
 
-- **Port-forward health check.** An uptime monitor that queries the download
-  client's API for `connection_status == "connected"`, to catch port-forward
-  failures before they crash the VPN container. Needs the monitor allowed past
-  the client's auth, or an API login.
 - **Scoped publish-only push token** for the VPN watcher, replacing the admin
   token it uses now; then revoke the old one.
 - **Let Watchtower update Gluetun again** (optional), now that a restart no
