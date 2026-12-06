@@ -1,0 +1,110 @@
+# Keystone (virtual UniFi AI Key) on its own LAN IP via macvlan, so it doesn't
+# collide with the media stack's host ports (8080 = qBittorrent, etc.).
+# Values come from .env: KEYSTONE_IP, KEYSTONE_MAC, KEYSTONE_CONTROLLER_IP,
+# LAN_PARENT_IFACE, LAN_SUBNET, LAN_GATEWAY, KEYSTONE_DIR (absolute path of this dir).
+#
+# GPU sharing with Jellyfin (GTX 1650, 4 GB):
+#   keystone      always on CUDA; its face models only take ~300 MB.
+#   ollama-gpu /  the caption LLM (~2.5 GB VRAM) is the real GPU user. The
+#   ollama-cpu    gpu-gate points the "ollama" proxy at ollama-cpu while
+#                 Jellyfin's ffmpeg runs and unloads the GPU copy, then points
+#                 it back after IDLE_SECS idle. Nothing restarts, so Protect
+#                 never sees keystone go offline.
+name: keystone
+
+services:
+  keystone:
+    image: ghcr.io/seearms/keystone-aio:${KEYSTONE_IMAGE_TAG:-latest}-cuda
+    container_name: keystone
+    hostname: keystone
+    restart: unless-stopped
+    runtime: nvidia      # same GPU wiring as Jellyfin; compose 2.26 has no `gpus:` key
+    networks:
+      lan:
+        ipv4_address: ${KEYSTONE_IP}
+        mac_address: ${KEYSTONE_MAC}   # per-network: fixed so UniFi sees one device across recreations
+      ai: {}             # reaches ollama; internal, so the default route stays on lan
+    volumes:
+      - ./data:/data
+    environment:
+      KEYSTONE_CONTROLLER_HOST: ${KEYSTONE_CONTROLLER_IP}
+      KEYSTONE_DEVICE_ADVERTISE_IP: ${KEYSTONE_IP}
+      KEYSTONE_ACCEL_PROVIDER: cuda
+      # CLIP ViT-L fp32 is ~1.2 GB of VRAM; on CPU it leaves the card to the caption LLM and Jellyfin
+      KEYSTONE_ACCEL_CPU_MODELS: clip:vision,clip:text
+      NVIDIA_VISIBLE_DEVICES: all
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+      KEYSTONE_FACES_ENABLED: "true"
+      KEYSTONE_ENHANCE_ENABLED: "true"   # GFPGAN face enhance, loads on first request
+      KEYSTONE_VISION_PROVIDER: ollama
+      KEYSTONE_VISION_BASE_URL: http://ollama:11434
+      # ponytail: 2b fits a 4 GB card (~63% on GPU, ~1 s warm); try 4b if captions are weak
+      KEYSTONE_VISION_MODEL: ${VISION_MODEL:-qwen3.5:2b}
+      KEYSTONE_VISION_KEEP_ALIVE: 1h     # avoids ~45 s cold loads; the gate unloads on switch
+      KEYSTONE_WEB_ENABLED: "true"
+      KEYSTONE_WEB_BIND_HOST: 0.0.0.0
+      KEYSTONE_WEB_ALLOWED_CLIENTS: ${LAN_SUBNET}
+
+  ollama:                # proxy keystone talks to; ollama-proxy/target.conf picks the backend
+    image: nginx:alpine
+    container_name: keystone-ollama-proxy
+    restart: unless-stopped
+    networks: [ai]
+    volumes:
+      - ./ollama-proxy/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./ollama-proxy:/etc/nginx/ollama-proxy:ro
+
+  ollama-gpu:
+    image: ollama/ollama:latest
+    container_name: keystone-ollama-gpu
+    restart: unless-stopped
+    runtime: nvidia
+    networks: [ai, default]   # default = internet, for model pulls
+    volumes:
+      - ./ollama:/root/.ollama
+    environment:
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      NVIDIA_VISIBLE_DEVICES: all
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+
+  ollama-cpu:
+    image: ollama/ollama:latest
+    container_name: keystone-ollama-cpu
+    restart: unless-stopped
+    networks: [ai, default]
+    volumes:
+      - ./ollama:/root/.ollama   # same model store; no GPU runtime, so it runs on CPU
+    environment:
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+
+  gpu-gate:
+    image: docker:27-cli
+    container_name: keystone-gpu-gate
+    restart: unless-stopped
+    pid: host            # to see Jellyfin's ffmpeg
+    network_mode: none   # only talks to the local docker socket
+    labels:
+      - com.centurylinklabs.watchtower.enable=false
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ${KEYSTONE_DIR}:${KEYSTONE_DIR}
+    environment:
+      KEYSTONE_DIR: ${KEYSTONE_DIR}
+      IDLE_SECS: "300"
+    entrypoint: ["sh", "${KEYSTONE_DIR}/keystone-gpu-gate.sh"]
+
+networks:
+  ai:
+    internal: true
+  default: {}
+  lan:
+    driver: macvlan
+    driver_opts:
+      parent: ${LAN_PARENT_IFACE}
+    ipam:
+      config:
+        - subnet: ${LAN_SUBNET}
+          gateway: ${LAN_GATEWAY}
+          ip_range: ${KEYSTONE_IP}/32

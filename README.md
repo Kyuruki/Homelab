@@ -156,6 +156,7 @@ Docker Compose. Highlights:
 | Immich      | Self-hosted family photo & video backup            |
 | Seerr       | Request management; also brokers client auth to Jellyfin |
 | Immich AI analysis | On-demand AI photo descriptions via a local LLM (Compose profile, off by default) |
+| Keystone    | Virtual AI Key for UniFi Protect: face recognition, event captions, plain-English search. Shares the transcoding GPU (see below) |
 
 ### Networking & Access
 
@@ -195,6 +196,19 @@ stateless.
 Heavy, occasional workloads — the local LLM and the photo-analysis job that uses
 it — sit behind a **Docker Compose profile**, so a plain `docker compose up -d`
 skips them and they only run when explicitly started with `--profile analyze`.
+
+**Sharing one 4 GB GPU between transcoding and camera AI.** Keystone runs as its
+own Compose project ([`scripts/keystone/`](scripts/keystone/)) on a dedicated LAN
+IP via macvlan, because the camera controller only adopts AI Keys on a port the
+download client already uses. Its face models stay on the GPU (~300 MB). The
+caption LLM (~2.5 GB) is the real GPU consumer, so it runs twice — one GPU and
+one CPU instance of Ollama behind a small nginx proxy. A watcher container polls
+for the media server's ffmpeg every 15 seconds: when a transcode starts it points
+the proxy at the CPU instance and unloads the GPU copy; after 5 idle minutes it
+points it back. Switching is a config rewrite plus a graceful nginx reload, so
+nothing restarts and the controller never sees the AI Key go offline. An earlier
+version restarted the whole AI container on every switch, which cost ~30 seconds
+offline each time.
 
 ---
 
@@ -288,6 +302,12 @@ behind it has to be safe to expose on its own.
   download client whenever the VPN container starts, so the client never sits in
   a dead network namespace (see
   [incident 9](#9-vpn-container-restarted-itself-and-stranded-the-download-client)).
+- **Nightly config backups** — a cron job on the media VM tars every app's
+  databases and settings (plus the Compose files and `.env`) to a separate SMB
+  share at 4 am, skipping anything the apps rebuild on their own (artwork,
+  caches, extracted subtitles, logs, models). ~500 MB, 14 days kept. A failed run
+  pushes an alert. Containers whose files belong to their own user are read from
+  inside the container. Script: [`scripts/jelly/backup-docker-configs.sh`](scripts/jelly/backup-docker-configs.sh).
 - **Memory guardrails** — per-container memory limits on the memory-hungry
   services (notably the photo stack), a capped ZFS ARC on the storage VM, and
   `restart: "no"` on manually-invoked batch jobs so an OOM kill doesn't become a
@@ -720,7 +740,7 @@ updates has its own failure mode: it drifts until an external change breaks it.
 
 ## Changelog
 
-_Last updated: November 2026._ Notable updates since the initial writeup — kept
+_Last updated: December 2026._ Notable updates since the initial writeup — kept
 lightweight here; anything substantial enough gets folded into
 [Incident Writeups](#incident-writeups) instead.
 
@@ -759,8 +779,22 @@ lightweight here; anything substantial enough gets folded into
   Gluetun image broke port forwarding and its self-restarts stranded the download
   client. See
   [the VPN restart write-up](#9-vpn-container-restarted-itself-and-stranded-the-download-client).
+- **Camera AI added (Keystone)** — face recognition, event captions and search
+  for the camera system, sharing the transcoding GPU through a proxy-flip
+  watcher instead of container restarts. See
+  [Service Inventory](#service-inventory).
+- **Nightly config backups** to a separate share, with failure alerts.
+- **Monitor-only containers caught up** — six images 2–7 weeks behind (media
+  server, VPN, the *arr apps) updated one at a time with health checks. A
+  tracker-updater container that also shares the VPN's network namespace had
+  been dead for 11 days after a VPN restart; it's now reattached by the same
+  restart watcher as the download client.
 
 ### Open items
+
+- **Manual cadence for monitor-only updates.** Monitor-only labels prevent
+  surprise breakage but let images drift weeks behind; needs a regular update
+  pass rather than waiting for something to break.
 
 - **Port-forward health check.** An uptime monitor that queries the download
   client's API for `connection_status == "connected"`, to catch port-forward
