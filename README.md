@@ -326,6 +326,14 @@ behind it has to be safe to expose on its own.
   services (notably the photo stack), a capped ZFS ARC on the storage VM, and
   `restart: "no"` on manually-invoked batch jobs so an OOM kill doesn't become a
   restart loop.
+- **Disk guardrails** — container logs capped at 3 × 10 MB in the Docker daemon
+  config (the default json-file driver never rotates), and the Cloudflare
+  solver is recreated weekly because its headless Chrome leaks profile
+  directories into the container's writable layer (3.8 GB before it was caught).
+- **Two-strike health alerts** — the media VM's cron health checks only alert
+  when a problem shows on two consecutive runs, so a deliberate VPN restart no
+  longer pages "down" then "recovered" five minutes later. A VPN IP leak still
+  alerts on the first check.
 - **Boot ordering** — Proxmox VM start order and delays are set explicitly so
   storage is serving shares before any consumer VM boots.
 - **SMART monitoring** on the Proxmox host for the pool member with a climbing

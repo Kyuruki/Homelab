@@ -47,4 +47,6 @@ mv "$ks.part" "$ks"
 
 find "$DEST" -maxdepth 1 \( -name 'configs-*.tgz' -o -name 'keystone-state-*.tgz' \) \
      -mtime +"$KEEP_DAYS" -delete
-echo "$(date '+%F %T') wrote $(basename "$out") ($(du -h "$out" | cut -f1)), $(basename "$ks") ($(du -h "$ks" | cut -f1))"
+# stat, not du: du reports allocated blocks, which the SMB mount gets wrong
+size() { numfmt --to=iec "$(stat -c %s "$1")"; }
+echo "$(date '+%F %T') wrote $(basename "$out") ($(size "$out")), $(basename "$ks") ($(size "$ks"))"
