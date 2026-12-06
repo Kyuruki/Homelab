@@ -4,7 +4,8 @@
 # LAN_PARENT_IFACE, LAN_SUBNET, LAN_GATEWAY, KEYSTONE_DIR (absolute path of this dir).
 #
 # GPU sharing with Jellyfin (GTX 1650, 4 GB):
-#   keystone      always on CUDA; its face models only take ~300 MB.
+#   keystone      always on CUDA (faces + CLIP search, ~1.5 GB). Switching its
+#                 device needs a restart, so it doesn't follow the gate.
 #   ollama-gpu /  the caption LLM (~2.5 GB VRAM) is the real GPU user. The
 #   ollama-cpu    gpu-gate points the "ollama" proxy at ollama-cpu while
 #                 Jellyfin's ffmpeg runs and unloads the GPU copy, then points
@@ -30,10 +31,15 @@ services:
       KEYSTONE_CONTROLLER_HOST: ${KEYSTONE_CONTROLLER_IP}
       KEYSTONE_DEVICE_ADVERTISE_IP: ${KEYSTONE_IP}
       KEYSTONE_ACCEL_PROVIDER: cuda
-      # CLIP ViT-L fp32 is ~1.2 GB of VRAM; on CPU it leaves the card to the caption LLM and Jellyfin
-      KEYSTONE_ACCEL_CPU_MODELS: clip:vision,clip:text
+      # CLIP (search + backfill) stays on the GPU too: keystone ~1.5 GB total. While Jellyfin
+      # transcodes, the gate unloads the caption LLM, leaving ~2.5 GB for Jellyfin.
+      # ponytail: to favor captions over search speed, set KEYSTONE_ACCEL_CPU_MODELS: clip:vision,clip:text
       NVIDIA_VISIBLE_DEVICES: all
       NVIDIA_DRIVER_CAPABILITIES: compute,utility
+      # Backfill Find Anything search for past events (Protect sends stored thumbnails;
+      # captions/faces are live-only). Live jobs always go first; CLIP runs on CPU.
+      KEYSTONE_EMBEDDINGS_RETROACTIVE: "true"
+      KEYSTONE_EMBEDDINGS_RETROACTIVE_BATCH_DELAY_MS: "100"   # leave CPU headroom for the rest of the VM
       KEYSTONE_FACES_ENABLED: "true"
       KEYSTONE_ENHANCE_ENABLED: "true"   # GFPGAN face enhance, loads on first request
       KEYSTONE_VISION_PROVIDER: ollama

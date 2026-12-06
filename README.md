@@ -200,7 +200,9 @@ skips them and they only run when explicitly started with `--profile analyze`.
 **Sharing one 4 GB GPU between transcoding and camera AI.** Keystone runs as its
 own Compose project ([`scripts/keystone/`](scripts/keystone/)) on a dedicated LAN
 IP via macvlan, because the camera controller only adopts AI Keys on a port the
-download client already uses. Its face models stay on the GPU (~300 MB). The
+download client already uses. Its face and search models stay on the GPU
+(~1.5 GB), since they only pick a device at startup and moving them would mean
+a restart. Search also backfills the camera history from stored thumbnails. The
 caption LLM (~2.5 GB) is the real GPU consumer, so it runs twice — one GPU and
 one CPU instance of Ollama behind a small nginx proxy. A watcher container polls
 for the media server's ffmpeg every 15 seconds: when a transcode starts it points
