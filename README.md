@@ -283,6 +283,28 @@ requests time out, and every service still answers normally through Cloudflare.
 The lesson: **every DNS-only record discloses an origin**, so whatever sits
 behind it has to be safe to expose on its own.
 
+### Least-privilege mesh access
+
+The VPS is the one node the internet can reach, yet the mesh VPN's default
+policy let it reach **every** other node — and, through a subnet router it
+accepts routes from, the entire home LAN: the gateway, the hypervisor, the
+camera NVR, PCs. Compromising the proxy would have meant compromising home.
+
+The VPS now carries a **tag** (`tag:vps`), which removes it from the owner's
+identity, and the policy grants that tag only the eleven TCP ports the reverse
+proxy forwards to and the uptime monitor checks, across four backends. Personal
+devices keep full access, including SSH and the proxy admin UI on the VPS.
+
+- **The policy tests itself.** A `tests` block asserts that the VPS can reach
+  each backend port *and* can't reach SSH, the container admin UI, the gateway,
+  the NVR or the storage admin UI — the policy editor refuses to save a change
+  that breaks either side.
+- **Applied in two steps:** saving the policy changed nothing (no device had the
+  tag yet); tagging the VPS switched it on, and removing the tag is the
+  instant rollback.
+- **Verified from the VPS** after tagging: every allowed port answers, every
+  denied one times out, and all public hostnames still serve through the chain.
+
 ---
 
 ## Observability & Maintenance
@@ -840,14 +862,12 @@ lightweight here; anything substantial enough gets folded into
 - **DDNS automation** for the non-HTTP mesh VPN endpoint (see
   [Protocol-aware proxying](#protocol-aware-proxying)) — a scheduled script
   keeps its DNS record current without manual updates.
+- **Least-privilege mesh access** — the internet-facing VPS tagged and limited
+  to the eleven backend ports it needs, instead of the whole tailnet and home LAN.
+  See [Least-privilege mesh access](#least-privilege-mesh-access).
 
 ### Open items
 
-- **Email as a second alert channel** for the storage and hypervisor alerts,
-  alongside push.
-- **Mesh VPN access policy.** The VPS is the only internet-facing node, so
-  scope it with tagged ACLs to just the backends and ports it proxies or
-  monitors, instead of the default allow-all across the mesh.
 - **Replace the failing pool member.** Re-checked from the host: zero CRC errors
   (not the cable), reallocated sectors up from 88 to 136, 8 pending sectors, and
   an extended self-test that fails at 10%. A larger replacement is being swapped
