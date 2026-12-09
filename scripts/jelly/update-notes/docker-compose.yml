@@ -1,0 +1,14 @@
+# Serves www/index.html (written by update-notes.py) for the Homepage iframe widget.
+# busybox httpd: static files only, read-only mount, ~4 MB image.
+name: update-notes
+
+services:
+  update-notes:
+    image: busybox:stable
+    container_name: update-notes
+    restart: unless-stopped
+    command: ["httpd", "-f", "-p", "8080", "-h", "/www"]
+    ports:
+      - "8099:8080"
+    volumes:
+      - ./www:/www:ro

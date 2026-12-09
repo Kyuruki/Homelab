@@ -361,6 +361,15 @@ devices keep full access, including SSH and the proxy admin UI on the VPS.
   then checks every container came back, the media server still sees the GPU,
   and the VPN has its forwarded port. It refuses to run mid-transcode.
   Script: [`scripts/jelly/update-stack.sh`](scripts/jelly/update-stack.sh).
+- **"What changed" dashboard widget** — a cron job notices when any container's
+  image changes, pulls the release notes from the image's source repo (every
+  release between the old and new version, or the commit list for images built
+  from a branch), and shows them on the dashboard. Long release notes are
+  summarized by the local caption model through the same GPU-gated proxy, so it
+  never competes with transcoding. Short commit lists skip the model, because a
+  2B model turned one terse firewall-cleanup commit into an invented "action
+  required"; rebuilds with no app change are labelled as such. Script:
+  [`scripts/jelly/update-notes/`](scripts/jelly/update-notes/).
 - **Publish-only push token** — everything on the media VM (health checks,
   backups, watchdogs, Watchtower) sends with one token whose user can only
   publish to the homelab topics; it can't read them or administer the server.
