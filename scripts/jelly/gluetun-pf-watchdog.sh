@@ -1,17 +1,18 @@
 #!/bin/bash
-# Restarts Gluetun when it has been up a while without a successful port forward.
-# Some PIA servers present a cert Gluetun rejects (x509 "*.pvt.site"); Gluetun
-# keeps retrying the same server forever, so the download client stays firewalled.
-# A restart picks a new server; gluetun-watch then reattaches the clients.
+# Restarts Gluetun when its port forward is missing, so it picks a new PIA server:
+#  - never forwarded since start (some servers present a cert Gluetun rejects,
+#    x509 "*.pvt.site", and it retries the same server forever), or
+#  - forwarded, then lost it for LOST_MAX (a degraded server's PF API times out
+#    and Gluetun clears the port; seen 2026-12-07..09 in 10-30 min bouts).
+# gluetun-watch then reattaches the clients.
 # Runs from jelly's crontab every 5 minutes. Restarts are logged quietly; it only
 # alerts via ntfy (NTFY_URL from the crontab line, NTFY_TOKEN from /srv/docker/.env)
 # when it gives up after MAX_PER_HOUR restarts.
-# ponytail: only checks for a forward since the last start, not later refresh
-# failures; add a staleness check if a forward ever dies mid-session.
 set -uo pipefail
 
 CONTAINER=${CONTAINER:-gluetun}
 MIN_AGE=${MIN_AGE:-300}          # give a fresh start this long to forward a port
+LOST_MAX=${LOST_MAX:-600}        # tolerate a mid-session loss this long (Gluetun retries itself)
 MAX_PER_HOUR=${MAX_PER_HOUR:-3}  # loop guard if PIA forwarding is down everywhere
 NTFY_URL=${NTFY_URL:-}
 STATE=${STATE:-$HOME/.cache/gluetun-pf-watchdog}
@@ -34,13 +35,23 @@ age=$(( $(date +%s) - $(date -d "$started" +%s) ))
 # exits early on a match and docker logs gets SIGPIPE, which looked like "no forward"
 # and restarted healthy Gluetuns (18 restarts on 2026-12-06).
 logs=$(docker logs --since "$started" "$CONTAINER" 2>&1)
+now=$(date +%s)
 if grep -q 'port forwarded is' <<<"$logs"; then
-  rm -f "$STATE/gave-up"
-  exit 0
+  # Forwarded at some point; Gluetun clears this file when it loses the forward.
+  port=$(docker exec "$CONTAINER" cat /tmp/gluetun/forwarded_port 2>/dev/null)
+  if [ -n "$port" ]; then
+    rm -f "$STATE/gave-up" "$STATE/lost-since"
+    exit 0
+  fi
+  [ -f "$STATE/lost-since" ] || echo "$now" > "$STATE/lost-since"
+  lost=$(( now - $(cat "$STATE/lost-since") ))
+  [ "$lost" -ge "$LOST_MAX" ] || exit 0
+  why="port forward lost for ${lost}s"
+else
+  why="no port forward after ${age}s"
 fi
 
 # restarts in the last hour
-now=$(date +%s)
 touch "$STATE/restarts"
 recent=$(awk -v cut=$((now - 3600)) '$1 > cut' "$STATE/restarts")
 echo "$recent" | sed '/^$/d' > "$STATE/restarts"
@@ -56,6 +67,7 @@ fi
 reason=$(grep -i 'port forwarding' <<<"$logs" | grep -i error | tail -1 | cut -c1-200)
 # ponytail: routine restarts only go to the log (gluetun-watch already announces each
 # one); you're only paged when it gives up above.
-echo "$(date '+%F %T') no port forward after ${age}s; restarting $CONTAINER. ${reason}"
+echo "$(date '+%F %T') ${why}; restarting $CONTAINER. ${reason}"
 echo "$now" >> "$STATE/restarts"
+rm -f "$STATE/lost-since"
 docker restart "$CONTAINER" >/dev/null

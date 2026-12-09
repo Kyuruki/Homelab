@@ -309,7 +309,11 @@ behind it has to be safe to expose on its own.
   download client firewalled. Every 5 minutes a cron job checks whether the VPN
   container has forwarded a port since it last started; if not after 5 minutes,
   it restarts the container (which picks a new server; the restart watcher then
-  reattaches the clients). Routine restarts are only logged; capped at 3 an hour,
+  reattaches the clients). It also covers a forward that dies mid-session: a
+  degraded server's port-forward API can time out for 10–30 minutes at a time
+  (about 15 times over three days on one server, with the tunnel itself never
+  dropping), so a forward missing for 10 minutes also triggers a restart onto a
+  different server. Routine restarts are only logged; capped at 3 an hour,
   then one "needs attention" alert. Its first version paged on every restart and
   misread `docker logs | grep -q` under `pipefail` (grep's early exit SIGPIPEs the
   writer), so it restarted healthy containers 18 times in a day — now it reads
@@ -832,8 +836,11 @@ lightweight here; anything substantial enough gets folded into
   monitors, instead of the default allow-all across the mesh.
 - **Tune noisy alert topics** after a few days of real alerts — a severity
   filter on the hypervisor's notification matcher, or muting update notices.
-- **Re-check the failing pool member** with `smartctl -a` from the host: high
-  CRC errors with clean sectors would point to a cable rather than the disk.
+- **Replace the failing pool member.** Re-checked from the host: zero CRC errors
+  (not the cable), reallocated sectors up from 88 to 136, 8 pending sectors, and
+  an extended self-test that fails at 10%. A larger replacement is being swapped
+  in with the old disk still attached, so the mirror keeps redundancy while it
+  resilvers.
 - **Photo service intermittently returns 502/504 through its public hostname**
   while other services work through the same proxy chain, and it responds
   correctly on the LAN at the exact backend the proxy targets. That isolates it to
