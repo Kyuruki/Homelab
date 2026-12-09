@@ -334,6 +334,15 @@ behind it has to be safe to expose on its own.
   config (the default json-file driver never rotates), and the Cloudflare
   solver is recreated weekly because its headless Chrome leaks profile
   directories into the container's writable layer (3.8 GB before it was caught).
+- **Monthly update pass** — Watchtower only reports updates for the
+  monitor-only containers, so a script pulls and recreates whatever changed,
+  then checks every container came back, the media server still sees the GPU,
+  and the VPN has its forwarded port. It refuses to run mid-transcode.
+  Script: [`scripts/jelly/update-stack.sh`](scripts/jelly/update-stack.sh).
+- **Publish-only push token** — everything on the media VM (health checks,
+  backups, watchdogs, Watchtower) sends with one token whose user can only
+  publish to the homelab topics; it can't read them or administer the server.
+  It replaced an admin token, one copy of which was hard-coded in a script.
 - **Two-strike health alerts** — the media VM's cron health checks only alert
   when a problem shows on two consecutive runs, so a deliberate VPN restart no
   longer pages "down" then "recovered" five minutes later. A VPN IP leak still
@@ -719,7 +728,7 @@ arrived on the phone.
 
 **Decision:** Not pinning Gluetun. The old version is what broke, and updating
 fixed it. With the watcher in place, a Gluetun update no longer takes the client
-down, so letting Watchtower update it again is an option.
+down, so letting Watchtower update it again is an option. *(Done December 2026.)*
 
 **Lesson:** Excluding a container from auto-updates doesn't stop it restarting —
 the process can restart itself. Fix the coupling (reattach on every start)
@@ -818,56 +827,9 @@ lightweight here; anything substantial enough gets folded into
 - **Port-forward watchdog** after a reboot landed the VPN on a server whose
   port-forward certificate it rejects — see
   [Observability & Maintenance](#observability--maintenance).
-
-### Open items
-
-- **Manual cadence for monitor-only updates.** Monitor-only labels prevent
-  surprise breakage but let images drift weeks behind; needs a regular update
-  pass rather than waiting for something to break.
-
-- **Scoped publish-only push token** for the VPN watcher, replacing the admin
-  token it uses now; then revoke the old one.
-- **Let Watchtower update Gluetun again** (optional), now that a restart no
-  longer strands the client.
-- **Email as a second alert channel** for the storage and hypervisor alerts,
-  alongside push.
-- **Mesh VPN access policy.** The VPS is the only internet-facing node, so
-  scope it with tagged ACLs to just the backends and ports it proxies or
-  monitors, instead of the default allow-all across the mesh.
-- **Tune noisy alert topics** after a few days of real alerts — a severity
-  filter on the hypervisor's notification matcher, or muting update notices.
-- **Replace the failing pool member.** Re-checked from the host: zero CRC errors
-  (not the cable), reallocated sectors up from 88 to 136, 8 pending sectors, and
-  an extended self-test that fails at 10%. A larger replacement is being swapped
-  in with the old disk still attached, so the mirror keeps redundancy while it
-  resilvers.
-- **Photo service intermittently returns 502/504 through its public hostname**
-  while other services work through the same proxy chain, and it responds
-  correctly on the LAN at the exact backend the proxy targets. That isolates it to
-  mesh reachability from the cloud VPS to that specific VM — next step is a direct
-  `curl` from the VPS plus a check of mesh status and advertised subnet routes.
-  Unconfirmed.
-- **Third-party Jellyfin client fails login with a 302.** Two likely causes: it
-  authenticates via the request manager's auth endpoint rather than the media
-  server directly, so it needs the request manager's hostname; and an `http://`
-  URL gets upgraded to HTTPS by the proxy chain, which **drops the POST body** on
-  redirect. Unconfirmed.
-- **Slow download-client Web UI startup.** The client itself restores 262 torrents
-  in ~2 seconds, so the delay is in the image's init steps or the VPN container's
-  connect time, not the application. Open.
-
-- **Home-automation network segmentation (in progress).** Moving the
-  home-automation controller onto its own isolated VLAN on the gateway.
-  Weighing a direct gateway firewall rule against routing it through the
-  existing reverse-proxy chain, without breaking the wall-mounted dashboard
-  client.
-- **Gateway firewall hardening pass** — general tightening of Ubiquiti
-  firewall rules beyond the baseline routing/VLAN setup.
-- **New storage integrity issue under investigation.** A ZFS pool reported a
-  degraded state from checksum errors on a virtual disk — a separate incident
-  from the [zombie-process write-up](#1-unkillable-container-from-a-storage-induced-zombie-process)
-  above. Another data point for why the platform leans on ZFS checksumming
-  rather than trusting a green uptime dashboard.
+- **Publish-only push token, monthly update script, and Watchtower back on the
+  VPN container** — closing three open items. See
+  [Observability & Maintenance](#observability--maintenance).
 - **Memory-pressure incident on the photo-backup service.** A bulk upload
   triggered an out-of-memory kill; root cause was no swap configured on that
   VM. Fixed by provisioning swap.
@@ -878,6 +840,31 @@ lightweight here; anything substantial enough gets folded into
 - **DDNS automation** for the non-HTTP mesh VPN endpoint (see
   [Protocol-aware proxying](#protocol-aware-proxying)) — a scheduled script
   keeps its DNS record current without manual updates.
+
+### Open items
+
+- **Email as a second alert channel** for the storage and hypervisor alerts,
+  alongside push.
+- **Mesh VPN access policy.** The VPS is the only internet-facing node, so
+  scope it with tagged ACLs to just the backends and ports it proxies or
+  monitors, instead of the default allow-all across the mesh.
+- **Replace the failing pool member.** Re-checked from the host: zero CRC errors
+  (not the cable), reallocated sectors up from 88 to 136, 8 pending sectors, and
+  an extended self-test that fails at 10%. A larger replacement is being swapped
+  in with the old disk still attached, so the mirror keeps redundancy while it
+  resilvers.
+- **Third-party Jellyfin client fails login with a 302.** Two likely causes: it
+  authenticates via the request manager's auth endpoint rather than the media
+  server directly, so it needs the request manager's hostname; and an `http://`
+  URL gets upgraded to HTTPS by the proxy chain, which **drops the POST body** on
+  redirect. Unconfirmed.
+- **Home-automation network segmentation (in progress).** Moving the
+  home-automation controller onto its own isolated VLAN on the gateway.
+  Weighing a direct gateway firewall rule against routing it through the
+  existing reverse-proxy chain, without breaking the wall-mounted dashboard
+  client.
+- **Gateway firewall hardening pass** — general tightening of Ubiquiti
+  firewall rules beyond the baseline routing/VLAN setup.
 
 ---
 
