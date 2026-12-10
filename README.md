@@ -645,6 +645,7 @@ hiccup, which is what moved this from "noise" to "the disk is failing".
 **no data loss**; the pool remained `ONLINE` and the mirror partner stayed clean.
 Errors were cleared and the disk put on a periodic SMART check from the Proxmox
 host, with a replacement planned if the reallocated-sector count keeps climbing.
+*(It did — 136 by December — and the disk was replaced; see the changelog.)*
 
 **Lesson:** The same symptom can have different causes at different times — a
 past diagnosis is a hypothesis, not a verdict. Pick the metric that can only come
@@ -874,14 +875,17 @@ lightweight here; anything substantial enough gets folded into
 - **Least-privilege mesh access** — the internet-facing VPS tagged and limited
   to the eleven backend ports it needs, instead of the whole tailnet and home LAN.
   See [Least-privilege mesh access](#least-privilege-mesh-access).
+- **Failing pool member replaced.** Zero CRC errors ruled out the cable;
+  reallocated sectors had climbed from 88 to 136 with 8 pending and a failed
+  extended self-test. The mirror partner was checked first (clean, but the same
+  batch and age). A larger refurbished drive (short self-test passed, no bad
+  sectors) was added alongside the failing one and swapped in with ZFS
+  `replace`, so the mirror kept both copies throughout; the resilver finished
+  overnight with zero errors, and the old disk was then detached and pulled. See
+  [the dying-disk write-up](#7-telling-a-dying-disk-apart-from-virtualization-noise).
 
 ### Open items
 
-- **Replace the failing pool member.** Re-checked from the host: zero CRC errors
-  (not the cable), reallocated sectors up from 88 to 136, 8 pending sectors, and
-  an extended self-test that fails at 10%. A larger replacement is being swapped
-  in with the old disk still attached, so the mirror keeps redundancy while it
-  resilvers.
 - **Third-party Jellyfin client fails login with a 302.** Two likely causes: it
   authenticates via the request manager's auth endpoint rather than the media
   server directly, so it needs the request manager's hostname; and an `http://`
