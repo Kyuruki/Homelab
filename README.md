@@ -377,7 +377,11 @@ devices keep full access, including SSH and the proxy admin UI on the VPS.
 - **Two-strike health alerts** — the media VM's cron health checks only alert
   when a problem shows on two consecutive runs, so a deliberate VPN restart no
   longer pages "down" then "recovered" five minutes later. A VPN IP leak still
-  alerts on the first check.
+  alerts on the first check. The per-minute media-storage check works the same
+  way and also logs every failed run to the VM's journal, so an alert can still
+  be traced after the push server has dropped it. Scripts:
+  [`scripts/jelly/storage-check.sh`](scripts/jelly/storage-check.sh), shared
+  helpers in [`scripts/jelly/ntfy.sh`](scripts/jelly/ntfy.sh).
 - **Boot ordering** — Proxmox VM start order and delays are set explicitly so
   storage is serving shares before any consumer VM boots.
 - **SMART monitoring** on the Proxmox host for the pool member with a climbing
@@ -883,6 +887,15 @@ lightweight here; anything substantial enough gets folded into
   `replace`, so the mirror kept both copies throughout; the resilver finished
   overnight with zero errors, and the old disk was then detached and pulled. See
   [the dying-disk write-up](#7-telling-a-dying-disk-apart-from-virtualization-noise).
+- **Storage alert stopped paging on import stalls.** Two short "share hung"
+  pages traced back to the HDD mirror being saturated, not to SMB failing: a
+  full-season TV import and a 4K movie import ran at once, and both were full
+  copies over SMB (downloads and media live on different shares, so hardlinks
+  can't work), each a read *and* a write through the media VM. SMB kept
+  authenticating but couldn't finish new sessions for ~4.5 minutes; memory, SMART
+  and the pool were clean. The per-minute storage check now needs two failures
+  in a row and logs each one locally, with a test script that stubs the push call
+  ([`scripts/jelly/tests/`](scripts/jelly/tests/)).
 
 ### Open items
 
@@ -898,6 +911,10 @@ lightweight here; anything substantial enough gets folded into
   client.
 - **Gateway firewall hardening pass** — general tightening of Ubiquiti
   firewall rules beyond the baseline routing/VLAN setup.
+- **Hardlink-friendly media layout.** Downloads and the TV library sit on
+  separate shares, so every import is a full copy through the media VM. Putting
+  downloads and media in one dataset behind one mount would make imports instant
+  hardlinks and remove the load that stalled SMB.
 
 ---
 
