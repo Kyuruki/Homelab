@@ -33,7 +33,10 @@ services:
       KEYSTONE_ACCEL_PROVIDER: cuda
       # CLIP (search + backfill) stays on the GPU too: keystone ~1.5 GB total. While Jellyfin
       # transcodes, the gate unloads the caption LLM, leaving ~2.5 GB for Jellyfin.
-      # ponytail: to favor captions over search speed, set KEYSTONE_ACCEL_CPU_MODELS: clip:vision,clip:text
+      # CLIP text loads on the first search and grabs ~0.6 GB of VRAM, which pushed every caption-LLM layer
+      # off the GPU (100 s captions, timeouts). Text encoding is rare and fast on CPU, so keep it there.
+      # ponytail: to favor captions further, use clip:vision,clip:text
+      KEYSTONE_ACCEL_CPU_MODELS: clip:text
       NVIDIA_VISIBLE_DEVICES: all
       NVIDIA_DRIVER_CAPABILITIES: compute,utility
       # Backfill Find Anything search for past events (Protect sends stored thumbnails;
