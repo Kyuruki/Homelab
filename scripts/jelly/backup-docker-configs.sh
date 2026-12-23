@@ -10,6 +10,8 @@ set -euo pipefail
 
 DEST=${DEST:-/mnt/Storage/Random-Stuff/Backups/jelly}
 KEEP_DAYS=${KEEP_DAYS:-14}
+VAULT=${VAULT:-/home/jelly/syncthing/data/obsidian-main}
+MIN_NOTES=${MIN_NOTES:-1000}
 NTFY_URL=${NTFY_URL:-}   # e.g. https://ntfy.example.com/homelab-storage, set in the crontab line
 day=$(date +%F)
 
@@ -45,8 +47,18 @@ ks="$DEST/keystone-state-$day.tgz"
 docker exec keystone tar -cz -C /data --exclude=state/models config.yaml state > "$ks.part"
 mv "$ks.part" "$ks"
 
-find "$DEST" -maxdepth 1 \( -name 'configs-*.tgz' -o -name 'keystone-state-*.tgz' \) \
+# 3) The notes vault that Syncthing keeps on this VM (current files only, not its old versions).
+#    Too few notes means a bad delete has synced here: fail and alert instead of rotating good copies out.
+vault="$DEST/vault-$day.tgz"
+notes=$(find "$VAULT" -name .stversions -prune -o -type f -name '*.md' -print | wc -l)
+[ "$notes" -ge "$MIN_NOTES" ] || { echo "vault has only $notes notes, expected $MIN_NOTES or more"; exit 1; }
+tar --warning=no-file-changed --exclude=.stversions --exclude=.stfolder --exclude='.syncthing.*.tmp' \
+    -czf "$vault.part" -C "$(dirname "$VAULT")" "$(basename "$VAULT")" || vrc=$?
+[ "${vrc:-0}" -le 1 ] || { rm -f "$vault.part"; echo "vault tar failed ($vrc)"; exit "$vrc"; }
+mv "$vault.part" "$vault"
+
+find "$DEST" -maxdepth 1 \( -name 'configs-*.tgz' -o -name 'keystone-state-*.tgz' -o -name 'vault-*.tgz' \) \
      -mtime +"$KEEP_DAYS" -delete
 # stat, not du: du reports allocated blocks, which the SMB mount gets wrong
 size() { numfmt --to=iec "$(stat -c %s "$1")"; }
-echo "$(date '+%F %T') wrote $(basename "$out") ($(size "$out")), $(basename "$ks") ($(size "$ks"))"
+echo "$(date '+%F %T') wrote $(basename "$out") ($(size "$out")), $(basename "$ks") ($(size "$ks")), $(basename "$vault") ($(size "$vault"), $notes notes)"
