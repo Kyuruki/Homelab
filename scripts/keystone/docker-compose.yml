@@ -20,6 +20,14 @@ services:
     hostname: keystone
     restart: unless-stopped
     runtime: nvidia      # same GPU wiring as Jellyfin; compose 2.26 has no `gpus:` key
+    # Listed explicitly (like Jellyfin): with the runtime alone, any systemd daemon-reload, such as an
+    # unattended upgrade, revokes GPU access from the running container (NVML: Unknown Error).
+    devices: &gpu-devices
+      - /dev/nvidia0
+      - /dev/nvidiactl
+      - /dev/nvidia-modeset
+      - /dev/nvidia-uvm
+      - /dev/nvidia-uvm-tools
     networks:
       lan:
         ipv4_address: ${KEYSTONE_IP}
@@ -68,6 +76,7 @@ services:
     container_name: keystone-ollama-gpu
     restart: unless-stopped
     runtime: nvidia
+    devices: *gpu-devices
     networks: [ai, default]   # default = internet, for model pulls
     volumes:
       - ./ollama:/root/.ollama
